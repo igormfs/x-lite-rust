@@ -1,0 +1,18 @@
+# Rust build artifacts
+target/
+*.exe
+*.pdb
+
+# Tauri generated schemas
+gen/
+
+# Local backups
+_backup_*/
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
