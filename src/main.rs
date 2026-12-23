@@ -14,7 +14,7 @@ const X_URL: &str = "https://x.com";
 
 #[cfg(target_os = "windows")]
 const WEBVIEW2_ARGS: &str = concat!(
-    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,BackForwardCache,Translate,InterestFeedContentSuggestions",
+    "--disable-features=msWebOOUI,msPdfOOUI,BackForwardCache,Translate,InterestFeedContentSuggestions",
     " --disable-background-networking",
     " --disable-component-update",
     " --disable-sync",
@@ -85,13 +85,11 @@ fn hide_to_tray(app: &AppHandle) {
             win_mem::set_memory_low(&win, true);
             win_mem::set_eco_qos_tree(true);
             win_mem::suspend(&win);
-            let app_bg = app_c.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(600));
                 if HIDDEN_TO_TRAY.load(Ordering::Acquire) {
                     win_mem::trim_working_set_tree();
                 }
-                let _ = app_bg;
             });
         }
     });

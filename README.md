@@ -1,117 +1,175 @@
-# X-Lite RUST
+<div align="center">
 
-Cliente desktop não oficial e minimalista para o **X (https://x.com)**, escrito em **Rust** com **Tauri v2**, com foco em baixo consumo de memória e execução em segundo plano na bandeja do sistema (*system tray*) no Windows.
+<br />
 
-> **Transparência:** o X-Lite **não** é uma reimplementação nativa da API/interface do X. Ele é um *wrapper* leve em **WebView2** (no Windows) que carrega diretamente `https://x.com`, adicionando gerenciamento ativo de memória, suspensão de processos e integração com a bandeja do sistema.
+# `X - L I T E` // 記録
+
+**軽量デスクトップクライアント — cliente leve para o X (`x.com`) em Rust + Tauri v2**
+
+<br />
+
+[![CI](https://img.shields.io/github/actions/workflow/status/igormfs/x-lite-rust/ci.yml?branch=main&style=flat-square&label=ci&color=141418&labelColor=0b0b0e)](https://github.com/igormfs/x-lite-rust/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/igormfs/x-lite-rust?style=flat-square&label=release&color=141418&labelColor=0b0b0e)](https://github.com/igormfs/x-lite-rust/releases)
+[![Rust](https://img.shields.io/badge/rust-2021%20edition-141418?style=flat-square&labelColor=0b0b0e)](https://www.rust-lang.org/)
+[![Tauri](https://img.shields.io/badge/tauri-v2-141418?style=flat-square&labelColor=0b0b0e)](https://tauri.app/)
+[![Platform](https://img.shields.io/badge/windows-10%20%2F%2011-141418?style=flat-square&labelColor=0b0b0e)](#02--download--instalação)
+[![License](https://img.shields.io/badge/license-MIT-141418?style=flat-square&labelColor=0b0b0e)](LICENSE)
+
+<br />
+
+[Arquitetura](#01--o-que-é-e-como-funciona) &nbsp;·&nbsp; [Download](#02--download--instalação) &nbsp;·&nbsp; [Memória & WebView2](#03--gerenciamento-de-memória-windows) &nbsp;·&nbsp; [Segurança](#04--segurança--privacidade) &nbsp;·&nbsp; [Build](#05--compilar-do-código-fonte)
+
+<br />
+
+</div>
 
 ---
 
-## Como funciona
+<p align="center">
+  <strong>Transparência primeiro:</strong> o X-Lite <strong>não</strong> é uma reimplementação nativa da API do X.<br />
+  É um <em>wrapper</em> mínimo em <strong>WebView2</strong> carregando diretamente <code>https://x.com</code>, com bandeja do sistema e suspensão ativa de memória no Windows.
+</p>
 
-O projeto inteiro está concentrado em [`src/main.rs`](src/main.rs) (cerca de 400 linhas) e combina Tauri v2 com chamadas diretas às APIs nativas do Windows e do WebView2.
+<br />
 
-### 1. Janela e carregamento
-- Cria uma janela `1150×820` (mínimo `420×500`), redimensionável, apontando para `https://x.com` via `WebviewUrl::External`.
-- `withGlobalTauri` está configurado como `false` em [`tauri.conf.json`](tauri.conf.json), evitando expor a API global do Tauri para o site carregado.
-- O arquivo [`dist/index.html`](dist/index.html) funciona apenas como página mínima de fallback (`Loading X...`) exigida pela configuração de `frontendDist` do Tauri.
+### `01 // O QUE É E COMO FUNCIONA`
 
-### 2. Bandeja do sistema (*System Tray*)
-- Ao fechar a janela (`CloseRequested`), o aplicativo **não encerra** — ele impede o fechamento e esconde a janela para a bandeja.
-- Clique esquerdo no ícone da bandeja alterna entre exibir e ocultar a janela.
-- Menu de contexto na bandeja:
-  - **Abrir X** — restaura e foca a janela.
-  - **Limpar RAM** — pausa mídia, limpa cache temporário do WebView2 e executa *working set trim*.
-  - **Sair** — encerra completamente o processo (`app.exit(0)`).
+O código completo está concentrado em [`src/main.rs`](src/main.rs) (~397 linhas). Não há backend próprio, servidor intermediário, banco local ou telemetria.
 
-### 3. Script de inicialização injetado (`INIT_SCRIPT`)
-Executado no contexto da página carregada:
-- Aplica CSS nos tweets (`article[data-testid="tweet"]`) com `content-visibility: auto; contain-intrinsic-size: auto 320px;` para reduzir custo de layout e renderização de itens fora da tela em timelines longas.
-- Escuta o evento `visibilitychange` e pausa automaticamente elementos `<video>` e `<audio>` quando `document.hidden` fica verdadeiro.
-
-### 4. Gerenciamento de memória no Windows (`mod win_mem`)
-Ao inicializar a janela, o processo registra o PID do processo navegador do WebView2 (`CoreWebView2::BrowserProcessId`). Quando a janela é minimizada ou enviada para a bandeja, o app percorre a árvore de processos filha via `CreateToolhelp32Snapshot` e aplica:
-
-- **Suspensão do WebView2:** `SetIsVisible(false)` e `ICoreWebView2_3::TrySuspend` (revertidos com `SetIsVisible(true)` e `Resume` ao reabrir).
-- **Nível de uso de memória baixo:** `ICoreWebView2_19::SetMemoryUsageTargetLevel(LOW)` quando minimizado/oculto e `NORMAL` ao focar/restaurar.
-- **EcoQoS / Power Throttling:** `SetProcessInformation(..., ProcessPowerThrottling, ...)` com `PROCESS_POWER_THROTTLING_EXECUTION_SPEED` em toda a árvore do WebView2 enquanto inativo.
-- **Trim de Working Set:** `SetProcessWorkingSetSizeEx(..., usize::MAX, usize::MAX, ...)` no processo principal e nos processos filhos do WebView2 (com atraso de 600 ms após ocultar para a bandeja, e também ao minimizar ou clicar em **Limpar RAM**).
-- **Limpeza de cache (ação manual *Limpar RAM*):** usa `ICoreWebView2Profile2::ClearBrowsingData` removendo apenas `DISK_CACHE` e `CACHE_STORAGE` — **não** apaga cookies nem sessão de login.
-
-> Em outros sistemas operacionais (`#[cfg(not(target_os = "windows"))]`), o módulo `win_mem` é compilado como *stubs* vazios (sem efeito).
-
-### 5. Argumentos do WebView2 no Windows (`WEBVIEW2_ARGS`)
 ```text
---disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,BackForwardCache,Translate,InterestFeedContentSuggestions
+  Iniciar x-lite.exe ──▶ WebView2 (https://x.com) ──▶ INIT_SCRIPT (content-visibility + pausa de mídia)
+                                │
+             ┌──────────────────┴──────────────────┐
+             ▼                                     ▼
+     Fechar janela / Clique na bandeja      Minimizar janela
+             │                                     │
+             ▼                                     ▼
+     Pausa vídeo/áudio + Hide               MemoryUsage LOW + EcoQoS
+     TrySuspend + EcoQoS + Trim (600ms)     Trim Working Set
+```
+
+| Módulo | Comportamento real |
+| :--- | :--- |
+| **Janela principal** | `1150×820` (mín. `420×500`), redimensionável, apontando para `https://x.com` via `WebviewUrl::External`. |
+| **Fallback local** | [`dist/index.html`](dist/index.html) contém apenas a tela mínima `Loading X...` exigida por `frontendDist` no Tauri v2. |
+| **Bandeja (*System Tray*)** | Fechar a janela **oculta** o app em vez de encerrar. Clique esquerdo alterna exibir/ocultar. |
+| **Menu da bandeja** | **Abrir X** (restaura e foca) · **Limpar RAM** (pausa mídia, limpa cache e reduz *working set*) · **Sair** (`app.exit(0)`). |
+| **Script injetado (`INIT_SCRIPT`)** | Aplica `content-visibility: auto; contain-intrinsic-size: auto 320px;` em `article[data-testid="tweet"]` e pausa `<video>`/`<audio>` no evento `visibilitychange` quando oculto. |
+
+<br />
+
+### `02 // DOWNLOAD & INSTALAÇÃO`
+
+O executável compilado **não** fica versionado no histórico do Git. Baixe sempre pela aba **[Releases](https://github.com/igormfs/x-lite-rust/releases)** — os binários são compilados automaticamente em runner Windows pelo [`.github/workflows/release.yml`](.github/workflows/release.yml).
+
+| Arquivo | Descrição |
+| :--- | :--- |
+| **`x-lite.exe`** | Executável portátil (`opt-level="s"`, LTO, `strip`), sem instalador. |
+| **`SHA256SUMS.txt`** | Hash SHA-256 gerado no build para validar a integridade antes de executar. |
+
+<details>
+<summary><strong>Verificar integridade SHA-256 (PowerShell)</strong></summary>
+
+<br />
+
+```powershell
+Get-FileHash .\x-lite.exe -Algorithm SHA256
+Get-Content .\SHA256SUMS.txt
+```
+
+Compare o hash exibido — ambos devem ser idênticos.
+
+</details>
+
+> **Requisito em tempo de execução:** *Microsoft Edge WebView2 Runtime* (já incluso na maioria das instalações do Windows 10/11).
+
+<br />
+
+### `03 // GERENCIAMENTO DE MEMÓRIA (WINDOWS)`
+
+No módulo `win_mem` em [`src/main.rs`](src/main.rs), o app captura o PID raiz do navegador WebView2 (`CoreWebView2::BrowserProcessId`) e percorre toda a árvore de processos filha via `CreateToolhelp32Snapshot`:
+
+- **Suspensão:** `controller.SetIsVisible(false)` + `ICoreWebView2_3::TrySuspend` (revertidos com `SetIsVisible(true)` e `Resume` ao restaurar).
+- **Alvo de memória baixo:** `ICoreWebView2_19::SetMemoryUsageTargetLevel(LOW)` quando minimizado/oculto e `NORMAL` ao focar/exibir.
+- **EcoQoS / Power Throttling:** `SetProcessInformation(..., ProcessPowerThrottling, ...)` com `PROCESS_POWER_THROTTLING_EXECUTION_SPEED` em toda a árvore enquanto inativo.
+- **Working Set Trim:** `SetProcessWorkingSetSizeEx(..., usize::MAX, usize::MAX, ...)` no processo principal e nos filhos do WebView2 (com atraso de `600 ms` ao ocultar na bandeja, ao minimizar e via **Limpar RAM**).
+- **Limpeza de cache manual:** **Limpar RAM** chama `ICoreWebView2Profile2::ClearBrowsingData` removendo **apenas** `DISK_CACHE` e `CACHE_STORAGE` — cookies e sessão de login são preservados.
+
+#### Argumentos aplicados ao WebView2 (`WEBVIEW2_ARGS`)
+
+```text
+--disable-features=msWebOOUI,msPdfOOUI,BackForwardCache,Translate,InterestFeedContentSuggestions
 --disable-background-networking
 --disable-component-update
 --disable-sync
---media-cache-size=33554432
---disk-cache-size=67108864
+--media-cache-size=33554432    # 32 MiB
+--disk-cache-size=67108864     # 64 MiB
 ```
-- Limita o cache de mídia em **32 MiB** (`33554432` bytes) e o cache de disco em **64 MiB** (`67108864` bytes).
-- Desativa recursos auxiliares em segundo plano (tradução, sugestões, atualização de componentes, sincronização e `BackForwardCache`).
 
----
+> Em sistemas não-Windows (`#[cfg(not(target_os = "windows"))]`), `win_mem` é compilado como *stubs* vazios sem efeito.
 
-## Segurança e Privacidade
+<br />
 
-- **Sem backend próprio e sem telemetria:** não há servidor intermediário, coleta de dados, analytics ou credenciais embutidas. O app se comunica diretamente com `https://x.com` via WebView2.
-- **Isolamento do Tauri:** `withGlobalTauri: false`, sem comandos Tauri expostos ao frontend remoto.
-- **Aviso importante sobre SmartScreen:** a flag `--disable-features=...msSmartScreenProtection...` desativa a proteção SmartScreen do Edge/WebView2 dentro desta janela para reduzir overhead. Caso prefira manter essa camada ativa ao abrir links externos ou conteúdos não confiáveis, remova `msSmartScreenProtection` da constante `WEBVIEW2_ARGS` em [`src/main.rs`](src/main.rs) antes de compilar.
-- **Sem *single-instance*:** atualmente o app não impede abrir múltiplas instâncias simultâneas.
+### `04 // SEGURANÇA & PRIVACIDADE`
 
----
+- **SmartScreen ativo:** a flag `msSmartScreenProtection` **não** é desativada (corrigido para manter a proteção nativa do WebView2 ligada).
+- **Isolamento do Tauri:** `withGlobalTauri: false` em [`tauri.conf.json`](tauri.conf.json), sem comandos Tauri expostos ao site remoto.
+- **Zero coleta:** sem analytics, sem telemetria, sem proxy/backend próprio e sem credenciais embutidas.
+- **Proveniência pública:** releases oficiais são compiladas diretamente via GitHub Actions com `cargo build --release --locked` e acompanhadas de `SHA256SUMS.txt`.
 
-## Requisitos para compilar (Windows)
+<br />
 
-- **Rust** (`stable`) e `cargo`
-- **Microsoft Edge WebView2 Runtime** (pré-instalado na maioria das instalações do Windows 10/11)
-- **Visual Studio Build Tools** (C++ / MSVC) para linkagem de binários Windows
-- **Windows SDK**
+### `05 // COMPILAR DO CÓDIGO-FONTE`
 
-## Build
+**Pré-requisitos (Windows):** Rust (`stable`) + Cargo, Visual Studio Build Tools (C++/MSVC), Windows SDK e Microsoft Edge WebView2 Runtime.
 
 ```powershell
-# Clonar o repositório
 git clone https://github.com/igormfs/x-lite-rust.git
 cd x-lite-rust
 
-# Compilar em modo release (LTO + opt-level="s" + strip)
-cargo build --release
+cargo build --release --locked
 ```
 
-O binário gerado ficará em `target\release\x-lite.exe`.
+O binário final será gerado em `target\release\x-lite.exe`.
 
-> **Nota sobre empacotamento:** em [`tauri.conf.json`](tauri.conf.json), `bundle.active` está definido como `false`, portanto o projeto gera apenas o executável portátil (`x-lite.exe`), sem instalador MSI/NSIS.
+<details>
+<summary><strong>Estrutura do repositório</strong></summary>
 
----
-
-## Estrutura do repositório
+<br />
 
 ```text
-.
-├── Cargo.toml         # Dependências (tauri 2, webview2-com 0.39, windows 0.62) e perfil release
-├── Cargo.lock         # Versões exatas travadas para build reproduzível
-├── build.rs           # Chama tauri_build::build()
-├── tauri.conf.json    # Configuração do Tauri v2 (productName, identifier, frontendDist)
+x-lite-rust/
+├── .github/
+│   └── workflows/
+│       ├── ci.yml          # cargo check --locked em push/PR (windows-latest)
+│       └── release.yml     # build release + SHA256SUMS.txt + GitHub Release em tags v*
 ├── dist/
-│   └── index.html     # Fallback mínimo de carregamento
+│   └── index.html          # Fallback mínimo de carregamento
 ├── icons/
-│   └── icon.ico       # Ícone da janela e da bandeja
-└── src/
-    └── main.rs        # Código completo do app, bandeja, JS injetado e gerenciamento de memória
+│   └── icon.ico            # Ícone da janela e da bandeja
+├── src/
+│   └── main.rs             # Janela, bandeja, JS injetado e win_mem (WebView2/Win32)
+├── build.rs                # Chama tauri_build::build()
+├── Cargo.toml              # Metadados, dependências e perfil release (LTO + opt-level="s" + strip)
+├── Cargo.lock              # Versões travadas para build reproduzível
+├── tauri.conf.json         # Configuração Tauri v2 (withGlobalTauri: false, bundle.active: false)
+├── LICENSE                 # MIT
+└── README.md
 ```
 
----
+</details>
 
-## Limitações conhecidas
+<br />
 
-- **Foco em Windows:** as otimizações de memória e argumentos de navegador só existem no Windows (`cfg(target_os = "windows")`).
-- **Dependência da interface web do X:** alterações no DOM do X (como o atributo `data-testid="tweet"`) podem afetar a regra de `content-visibility: auto`.
+### `06 // LIMITAÇÕES CONHECIDAS`
+
+- **Foco em Windows:** as APIs de suspensão, EcoQoS, trim e flags do WebView2 se aplicam apenas ao Windows.
+- **Acoplamento ao DOM do X:** mudanças no seletor `article[data-testid="tweet"]` podem afetar a otimização `content-visibility: auto`.
+- **Sem *single-instance*:** abrir o executável mais de uma vez inicia instâncias separadas.
 - **Projeto não oficial:** sem vínculo ou endosso da X Corp.
 
 ---
 
-## Licença
-
-Distribuído sob a licença [MIT](LICENSE).
+<div align="center">
+  <sub>Licensed under <a href="LICENSE">MIT</a> • <a href="https://slicesec.me">slicesec.me</a> • 知性第一</sub>
+</div>

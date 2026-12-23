@@ -2,6 +2,10 @@
 name = "x-lite"
 version = "0.1.0"
 edition = "2021"
+authors = ["igormfs"]
+license = "MIT"
+repository = "https://github.com/igormfs/x-lite-rust"
+description = "Lightweight unofficial X (x.com) desktop wrapper built with Rust, Tauri v2, and Windows WebView2 memory management"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
